@@ -1,0 +1,85 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: lumina
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: luminalib
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  llm:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  api:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./backend:/app
+      - ./storage:/storage
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://lumina:password@db:5432/luminalib
+      - REDIS_URL=redis://redis:6379/0
+      - STORAGE_TYPE=LOCAL
+      - STORAGE_DIR=/storage
+      - OLLAMA_URL=http://llm:11434
+      - WATCHFILES_FORCE_POLLING=true
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - db
+      - redis
+      - llm
+
+  worker:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
+    command: celery -A app.worker.celery_app worker --loglevel=info
+    volumes:
+      - ./backend:/app
+      - ./storage:/storage
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://lumina:password@db:5432/luminalib
+      - REDIS_URL=redis://redis:6379/0
+      - STORAGE_TYPE=LOCAL
+      - STORAGE_DIR=/storage
+      - OLLAMA_URL=http://llm:11434
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - redis
+      - db
+
+  web:
+    image: node:20-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
+      - WATCHPACK_POLLING=true
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  ollama_data:
